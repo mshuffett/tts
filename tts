@@ -99,6 +99,9 @@ def send_message(text):
 def main():
     if len(sys.argv) > 1:
         cmd = sys.argv[1]
+        if cmd in ("-h", "--help", "help"):
+            print(__doc__.strip())
+            return
         if cmd == "start":
             start_server()
             return

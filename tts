@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""
+Persistent TTS service with Unix pipe interface.
+
+Usage:
+    tts start                  # Start the daemon (loads model once)
+    tts stop                   # Stop the daemon
+    tts "Hello world"          # Speak text
+    echo "Hello world" | tts   # Pipe text in
+    cat essay.txt | tts        # Pipe a file
+    tts < essay.txt            # Redirect a file
+"""
+import sys
+import os
+import socket
+import signal
+import subprocess
+
+SOCK_PATH = "/tmp/tts.sock"
+PID_PATH = "/tmp/tts.pid"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+SERVER_SCRIPT = os.path.join(SCRIPT_DIR, "tts_server.py")
+
+
+def is_running():
+    if not os.path.exists(PID_PATH):
+        return False
+    try:
+        pid = int(open(PID_PATH).read().strip())
+        os.kill(pid, 0)  # Check if process exists
+        return True
+    except (ProcessLookupError, ValueError):
+        cleanup()
+        return False
+
+
+def cleanup():
+    for f in [SOCK_PATH, PID_PATH]:
+        try:
+            os.unlink(f)
+        except FileNotFoundError:
+            pass
+
+
+def start_server():
+    if is_running():
+        print("tts: already running")
+        return
+    cleanup()
+    env = os.environ.copy()
+    env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
+    # Find uv
+    uv = subprocess.check_output(["which", "uv"]).decode().strip()
+    proc = subprocess.Popen(
+        [uv, "run", "python", SERVER_SCRIPT],
+        env=env,
+        cwd=SCRIPT_DIR,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    with open(PID_PATH, "w") as f:
+        f.write(str(proc.pid))
+    # Wait for socket to appear
+    import time
+    for _ in range(100):  # up to 10 seconds (model loading takes ~4s)
+        if os.path.exists(SOCK_PATH):
+            print("tts: ready")
+            return
+        time.sleep(0.1)
+    print("tts: failed to start (timeout)")
+
+
+def stop_server():
+    if not is_running():
+        print("tts: not running")
+        return
+    send_message("__SHUTDOWN__")
+    import time
+    time.sleep(0.3)
+    cleanup()
+    print("tts: stopped")
+
+
+def send_message(text):
+    if not is_running():
+        print("tts: not running — use 'tts start' first", file=sys.stderr)
+        sys.exit(1)
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(SOCK_PATH)
+        sock.sendall(text.encode("utf-8"))
+        sock.close()
+    except ConnectionRefusedError:
+        print("tts: connection refused — try 'tts start'", file=sys.stderr)
+        sys.exit(1)
+
+
+def main():
+    if len(sys.argv) > 1:
+        cmd = sys.argv[1]
+        if cmd == "start":
+            start_server()
+            return
+        if cmd == "stop":
+            stop_server()
+            return
+        # Treat all args as text
+        send_message(" ".join(sys.argv[1:]))
+        return
+
+    # No args — check if stdin has data (pipe)
+    if not sys.stdin.isatty():
+        text = sys.stdin.read().strip()
+        if text:
+            send_message(text)
+        return
+
+    print(__doc__.strip())
+
+
+if __name__ == "__main__":
+    main()

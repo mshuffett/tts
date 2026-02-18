@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Audio output
+*.wav
+
+# Other TTS experiments
+f5-tts/
+chatterbox/
+qwen3-tts/
+
+# Misc
+.DS_Store
